@@ -1354,6 +1354,42 @@ it("a model picked for an existing thread reaches the server before any message 
   );
 });
 
+it("the command palette switches the open thread's model from a search or its submenu", async () => {
+  const thread = {
+    ...threadWithHistory("thread-palette-model", 1),
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText("Answer 0 for thread-palette-model.")).toBeVisible();
+  const palette = page.getByTestId("command-palette");
+  const lastModelSet = () =>
+    dispatchedCommands().findLast((command) => command.type === "thread.model-selection.set");
+
+  await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
+  await userEvent.type(palette.getByRole("combobox"), "gpt-5.5");
+  await palette.getByRole("option", { name: /Change model: GPT-5\.5/ }).click();
+  await expect.element(palette).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(lastModelSet()).toMatchObject({
+      threadId: thread.id,
+      modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+    }),
+  );
+
+  await userEvent.keyboard("{ControlOrMeta>}k{/ControlOrMeta}");
+  await userEvent.type(palette.getByRole("combobox"), "change model");
+  await palette.getByRole("option", { name: /^Change model/ }).click();
+  await expect.element(palette.getByRole("option", { name: /GPT-5\.5.*Current/ })).toBeVisible();
+  await palette.getByRole("option", { name: /GPT-5\.4/ }).click();
+  await vi.waitFor(() =>
+    expect(lastModelSet()).toMatchObject({
+      threadId: thread.id,
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    }),
+  );
+});
+
 const CLAUDE = ProviderInstanceId.make("claudeAgent");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 
