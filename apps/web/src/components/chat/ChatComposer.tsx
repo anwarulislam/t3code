@@ -326,6 +326,8 @@ import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
+import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import { deriveModelChoices, type ModelChoiceGroup } from "./ProviderModelPicker.logic";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
 import {
@@ -470,6 +472,10 @@ export interface ChatComposerHandle {
   toggleModelPicker: () => void;
   openControl: (command: KeybindingCommand) => void;
   isModelPickerOpen: () => boolean;
+  /** What the picker would offer now, for pickers outside the composer. Empty while it is disabled. */
+  getModelChoices: () => ComposerModelChoices;
+  /** False when the model is no longer offered. */
+  selectModel: (instanceId: ProviderInstanceId, model: string) => boolean;
   isVoiceInputActive: () => boolean;
   /** Stops the running turn through the visible Stop button; false when none is mounted. */
   requestStop: () => boolean;
@@ -508,6 +514,12 @@ export interface ChatComposerHandle {
   };
   validateProviderInput: (providerInput: string) => boolean;
   setMultipleModelSelections: (selections: ReadonlyArray<ModelSelection>) => void;
+}
+
+export interface ComposerModelChoices {
+  readonly groups: ReadonlyArray<ModelChoiceGroup>;
+  /** Null while several models are selected. */
+  readonly current: { readonly instanceId: ProviderInstanceId; readonly model: string } | null;
 }
 
 export interface ChatComposerProps {
@@ -4549,6 +4561,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
 
+  const getModelChoices = (): ComposerModelChoices => ({
+    groups:
+      providerCatalogPending || isSendBusy || speechInput.freezesEditor
+        ? []
+        : deriveModelChoices({
+            instanceEntries: providerInstanceEntries,
+            modelOptionsByInstance,
+            lockedProvider,
+            lockedContinuationGroupKey,
+            getModelDisabledReason,
+          }),
+    current:
+      multipleModelSelections === null
+        ? {
+            instanceId: selectedInstanceId,
+            model:
+              resolveModelPickerSelectedModel({
+                driverKind: selectedProvider,
+                model: selectedModelForPickerWithCustomFallback,
+                options: modelOptionsByInstance.get(selectedInstanceId) ?? [],
+              })?.slug ?? selectedModelForPickerWithCustomFallback,
+          }
+        : null,
+  });
+  const getModelChoicesStable = useStableCallback(getModelChoices);
+  const selectModelStable = useStableCallback((instanceId: ProviderInstanceId, model: string) => {
+    const offered = getModelChoices().groups.some(
+      (group) =>
+        group.entry.instanceId === instanceId &&
+        group.models.some((candidate) => candidate.slug === model),
+    );
+    if (!offered) return false;
+    handleMultipleModelSelectionsChangeStable(null);
+    onProviderModelSelect(instanceId, model, { focusComposer: false });
+    return true;
+  });
+
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
 
@@ -4713,6 +4762,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       compactContext: compactThreadContextStable,
       isModelPickerOpen: () => isComposerModelPickerOpen,
+      getModelChoices: getModelChoicesStable,
+      selectModel: selectModelStable,
       isVoiceInputActive: () => voiceInputActive,
       requestStop: () => {
         const stop = (isComposerCollapsedMobile ? collapsedStopRef : footerStopRef).current;
@@ -4892,6 +4943,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,
+      getModelChoicesStable,
+      selectModelStable,
       readComposerSnapshotStable,
       resetComposerTrigger,
       setComposerTrigger,
